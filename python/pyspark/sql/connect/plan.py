@@ -1545,6 +1545,19 @@ class SQL(LogicalPlan):
         return cmd
 
 
+class KQL(LogicalPlan):
+    """Plan node for KQL (Kusto Query Language) queries sent through Spark Connect."""
+
+    def __init__(self, query: str) -> None:
+        super().__init__(None)
+        self._query = query
+
+    def plan(self, session: "SparkConnectClient") -> proto.Relation:
+        plan = self._create_proto_relation()
+        plan.kql.query = self._query
+        return plan
+
+
 class Range(LogicalPlan):
     def __init__(
         self,

@@ -706,6 +706,13 @@ class SparkSession private(
   /** @inheritdoc */
   override def sql(sqlText: String): DataFrame = sql(sqlText, Map.empty[String, Any])
 
+  /** @inheritdoc */
+  override def kql(kqlText: String): DataFrame = withActive {
+    val kqlParser = new org.apache.spark.sql.kql.parser.KqlParserDriver()
+    val plan = kqlParser.parsePlan(kqlText)
+    Dataset.ofRows(self, plan)
+  }
+
   /**
    * @inheritdoc
    */

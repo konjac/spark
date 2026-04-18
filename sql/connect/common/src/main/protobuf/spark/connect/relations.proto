@@ -83,6 +83,9 @@ message Relation {
     ChunkedCachedLocalRelation chunked_cached_local_relation = 45;
     RelationChanges relation_changes = 46;
 
+    // KQL (Kusto Query Language) support
+    KQL kql = 47;
+
     // NA functions
     NAFill fill_na = 90;
     NADrop drop_na = 91;
@@ -196,6 +199,15 @@ message SQL {
   // (Optional) A sequence of expressions for positional parameters in the SQL query text.
   // It cannot coexist with `named_arguments`.
   repeated Expression pos_arguments = 5;
+}
+
+// Relation that uses a KQL (Kusto Query Language) query to generate the output.
+//
+// KQL is a pipe-based query language where queries are structured as:
+//   TableName | operator1 | operator2 | ...
+message KQL {
+  // (Required) The KQL query.
+  string query = 1;
 }
 
 // Relation of type [[WithRelations]].

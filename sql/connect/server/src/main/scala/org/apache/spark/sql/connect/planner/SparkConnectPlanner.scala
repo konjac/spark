@@ -224,6 +224,9 @@ class SparkConnectPlanner(
           transformCollectMetrics(rel.getCollectMetrics, rel.getCommon.getPlanId)
         case proto.Relation.RelTypeCase.PARSE => transformParse(rel.getParse)
 
+        // KQL (Kusto Query Language)
+        case proto.Relation.RelTypeCase.KQL => transformKql(rel.getKql)
+
         // Catalog API (internal-only)
         case proto.Relation.RelTypeCase.CATALOG => transformCatalog(rel.getCatalog)
 
@@ -364,6 +367,11 @@ class SparkConnectPlanner(
         // No parameters - use regular parsing
         parser.parsePlan(sql.getQuery)
     }
+  }
+
+  private def transformKql(kql: proto.KQL): LogicalPlan = {
+    val kqlParser = new org.apache.spark.sql.kql.parser.KqlParserDriver()
+    kqlParser.parsePlan(kql.getQuery)
   }
 
   /**

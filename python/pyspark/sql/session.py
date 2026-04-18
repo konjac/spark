@@ -1910,6 +1910,37 @@ class SparkSession(SparkConversionMixin):
             if len(kwargs) > 0:
                 formatter.clear()
 
+    def kql(self, kqlText: str) -> "ParentDataFrame":
+        """Executes a KQL (Kusto Query Language) query using Spark, returning the result
+        as a :class:`DataFrame`.
+
+        KQL is a pipe-based query language where queries are structured as:
+        ``TableName | operator1 | operator2 | ...``
+
+        .. versionadded:: 4.1.0
+
+        Parameters
+        ----------
+        kqlText : str
+            A KQL query string to execute.
+
+        Returns
+        -------
+        :class:`DataFrame`
+
+        Examples
+        --------
+        >>> spark.sql("CREATE OR REPLACE TEMP VIEW events AS SELECT * FROM range(10)")
+        >>> spark.kql("events | where id > 7").show()
+        +---+
+        | id|
+        +---+
+        |  8|
+        |  9|
+        +---+
+        """
+        return DataFrame(self._jsparkSession.kql(kqlText), self)
+
     def table(self, tableName: str) -> DataFrame:
         """Returns the specified table as a :class:`DataFrame`.
 

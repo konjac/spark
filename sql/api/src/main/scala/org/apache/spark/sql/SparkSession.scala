@@ -538,6 +538,26 @@ abstract class SparkSession extends Serializable with Closeable {
   def sql(sqlText: String): DataFrame = sql(sqlText, Map.empty[String, Any])
 
   /**
+   * Executes a KQL (Kusto Query Language) query using Spark, returning the result as a
+   * `DataFrame`.
+   *
+   * KQL is a pipe-based query language where queries are structured as:
+   * {{{
+   *   TableName | operator1 | operator2 | ...
+   * }}}
+   *
+   * Example:
+   * {{{
+   *   spark.kql("events | where level == 'ERROR' | project timestamp, message | take 10")
+   * }}}
+   *
+   * @param kqlText
+   *   A KQL query string to execute.
+   * @since 4.1.0
+   */
+  def kql(kqlText: String): DataFrame
+
+  /**
    * Execute an arbitrary string command inside an external execution engine rather than Spark.
    * This could be useful when user wants to execute some commands out of Spark. For example,
    * executing custom DDL/DML command for JDBC, creating index for ElasticSearch, creating cores

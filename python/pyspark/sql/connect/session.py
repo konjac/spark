@@ -844,6 +844,14 @@ class SparkSession:
 
     sql.__doc__ = PySparkSession.sql.__doc__
 
+    def kql(self, kqlText: str) -> ParentDataFrame:
+        from pyspark.sql.connect.plan import KQL
+
+        cmd = KQL(kqlText)
+        return DataFrame(cmd, self)
+
+    kql.__doc__ = PySparkSession.kql.__doc__
+
     def range(
         self,
         start: int,
