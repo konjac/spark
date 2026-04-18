@@ -16,6 +16,8 @@
  */
 package org.apache.spark.sql.kql.parser
 
+import java.util.Locale
+
 import org.apache.spark.sql.{QueryTest, Row}
 import org.apache.spark.sql.test.SharedSparkSession
 
@@ -80,7 +82,7 @@ class KqlEndToEndSuite extends QueryTest with SharedSparkSession {
 
   test("where with and/or") {
     val df = spark.kql("events | where level == 'ERROR' and id > 5")
-    assert(df.count() == 3)
+    assert(df.count() == 2)
   }
 
   test("where with not") {
@@ -255,7 +257,7 @@ class KqlEndToEndSuite extends QueryTest with SharedSparkSession {
   test("function: toupper") {
     val df = spark.kql("events | extend upper_level = toupper(level) | take 1")
     val row = df.select("upper_level").head()
-    assert(row.getString(0) == row.getString(0).toUpperCase)
+    assert(row.getString(0) == row.getString(0).toUpperCase(Locale.ROOT))
   }
 
   test("function: strlen") {

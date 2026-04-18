@@ -19,16 +19,18 @@ package org.apache.spark.sql.kql.parser
 import java.sql.Timestamp
 import java.time.{Duration, LocalDateTime}
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 import scala.jdk.CollectionConverters._
 
-import org.apache.spark.sql.catalyst.analysis.{UnresolvedAlias, UnresolvedAttribute, UnresolvedFunction, UnresolvedRelation, UnresolvedStar, UnresolvedStarWithColumnsRenames}
+import org.apache.spark.sql.catalyst.analysis.{UnresolvedAlias, UnresolvedAttribute, UnresolvedExtractValue, UnresolvedFunction, UnresolvedRelation, UnresolvedStar, UnresolvedStarWithColumnsRenames}
 import org.apache.spark.sql.catalyst.expressions._
 import org.apache.spark.sql.catalyst.expressions.aggregate._
 import org.apache.spark.sql.catalyst.parser.{KqlBaseParser, KqlBaseParserBaseVisitor}
 import org.apache.spark.sql.catalyst.plans.{FullOuter, Inner, LeftAnti, LeftOuter, LeftSemi, RightOuter}
 import org.apache.spark.sql.catalyst.plans.logical._
 import org.apache.spark.sql.types._
+import org.apache.spark.unsafe.types.UTF8String
 
 /**
  * AST builder that converts a KQL ANTLR parse tree into Spark Catalyst LogicalPlan nodes.
@@ -45,65 +47,65 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     var plan: LogicalPlan = UnresolvedRelation(tableParts)
 
     ctx.tabularOperator().asScala.foreach { opCtx =>
-      plan = visitTabularOperator(opCtx, plan)
+      plan = buildTabularOperator(opCtx, plan)
     }
     plan
   }
 
-  private def visitTabularOperator(
+  private def buildTabularOperator(
       ctx: KqlBaseParser.TabularOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     if (ctx.whereOperator() != null) {
-      visitWhereOp(ctx.whereOperator(), child)
+      buildWhereOp(ctx.whereOperator(), child)
     } else if (ctx.projectOperator() != null) {
-      visitProjectOp(ctx.projectOperator(), child)
+      buildProjectOp(ctx.projectOperator(), child)
     } else if (ctx.projectAwayOperator() != null) {
-      visitProjectAwayOp(ctx.projectAwayOperator(), child)
+      buildProjectAwayOp(ctx.projectAwayOperator(), child)
     } else if (ctx.projectRenameOperator() != null) {
-      visitProjectRenameOp(ctx.projectRenameOperator(), child)
+      buildProjectRenameOp(ctx.projectRenameOperator(), child)
     } else if (ctx.extendOperator() != null) {
-      visitExtendOp(ctx.extendOperator(), child)
+      buildExtendOp(ctx.extendOperator(), child)
     } else if (ctx.summarizeOperator() != null) {
-      visitSummarizeOp(ctx.summarizeOperator(), child)
+      buildSummarizeOp(ctx.summarizeOperator(), child)
     } else if (ctx.sortOperator() != null) {
-      visitSortOp(ctx.sortOperator(), child)
+      buildSortOp(ctx.sortOperator(), child)
     } else if (ctx.takeOperator() != null) {
-      visitTakeOp(ctx.takeOperator(), child)
+      buildTakeOp(ctx.takeOperator(), child)
     } else if (ctx.topOperator() != null) {
-      visitTopOp(ctx.topOperator(), child)
+      buildTopOp(ctx.topOperator(), child)
     } else if (ctx.countOperator() != null) {
-      visitCountOp(child)
+      buildCountOp(child)
     } else if (ctx.distinctOperator() != null) {
-      visitDistinctOp(child)
+      buildDistinctOp(child)
     } else if (ctx.joinOperator() != null) {
-      visitJoinOp(ctx.joinOperator(), child)
+      buildJoinOp(ctx.joinOperator(), child)
     } else if (ctx.unionOperator() != null) {
-      visitUnionOp(ctx.unionOperator(), child)
+      buildUnionOp(ctx.unionOperator(), child)
     } else if (ctx.mvExpandOperator() != null) {
-      visitMvExpandOp(ctx.mvExpandOperator(), child)
+      buildMvExpandOp(ctx.mvExpandOperator(), child)
     } else {
       throw new IllegalArgumentException(s"Unsupported tabular operator: ${ctx.getText}")
     }
   }
 
   // where <predicate>
-  private def visitWhereOp(
+  private def buildWhereOp(
       ctx: KqlBaseParser.WhereOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val condition = visitExpression(ctx.expression())
+    val condition = buildExpression(ctx.expression())
     Filter(condition, child)
   }
 
   // project <namedExprList>
-  private def visitProjectOp(
+  private def buildProjectOp(
       ctx: KqlBaseParser.ProjectOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val exprs = visitNamedExpressionList(ctx.namedExpressionList())
+    val exprs = buildNamedExpressionList(ctx.namedExpressionList())
     Project(exprs.map(toNamedExpression), child)
   }
 
   // project-away <identifierList>
-  private def visitProjectAwayOp(
+  private def buildProjectAwayOp(
       ctx: KqlBaseParser.ProjectAwayOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     val cols = ctx.identifierList().identifierOrKeyword().asScala.map(_.getText).toSeq
@@ -112,7 +114,7 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
   }
 
   // project-rename <newName> = <oldName>
-  private def visitProjectRenameOp(
+  private def buildProjectRenameOp(
       ctx: KqlBaseParser.ProjectRenameOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     val renames = ctx.renameList().renameItem().asScala.map { item =>
@@ -127,22 +129,22 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
   }
 
   // extend <namedExprList>
-  private def visitExtendOp(
+  private def buildExtendOp(
       ctx: KqlBaseParser.ExtendOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val exprs = visitNamedExpressionList(ctx.namedExpressionList())
+    val exprs = buildNamedExpressionList(ctx.namedExpressionList())
     val newCols = exprs.map(toNamedExpression)
     Project(Seq(UnresolvedStar(None)) ++ newCols, child)
   }
 
   // summarize <aggExprs> [by <groupExprs>]
-  private def visitSummarizeOp(
+  private def buildSummarizeOp(
       ctx: KqlBaseParser.SummarizeOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     val namedExprLists = ctx.namedExpressionList().asScala.toSeq
-    val aggExprs = visitNamedExpressionList(namedExprLists.head).map(toNamedExpression)
+    val aggExprs = buildNamedExpressionList(namedExprLists.head).map(toNamedExpression)
     val groupExprs = if (namedExprLists.size > 1) {
-      visitNamedExpressionList(namedExprLists(1)).map(toNamedExpression)
+      buildNamedExpressionList(namedExprLists(1)).map(toNamedExpression)
     } else {
       Seq.empty
     }
@@ -150,32 +152,32 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
   }
 
   // sort by <sortExprList>
-  private def visitSortOp(
+  private def buildSortOp(
       ctx: KqlBaseParser.SortOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val sortOrders = visitSortExpressionList(ctx.sortExpressionList())
+    val sortOrders = buildSortExpressionList(ctx.sortExpressionList())
     Sort(sortOrders, global = true, child)
   }
 
   // take <n>
-  private def visitTakeOp(
+  private def buildTakeOp(
       ctx: KqlBaseParser.TakeOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val limitExpr = visitExpression(ctx.expression())
+    val limitExpr = buildExpression(ctx.expression())
     Limit(limitExpr, child)
   }
 
   // top <n> by <sortExprList>
-  private def visitTopOp(
+  private def buildTopOp(
       ctx: KqlBaseParser.TopOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val limitExpr = visitExpression(ctx.expression())
-    val sortOrders = visitSortExpressionList(ctx.sortExpressionList())
+    val limitExpr = buildExpression(ctx.expression())
+    val sortOrders = buildSortExpressionList(ctx.sortExpressionList())
     Limit(limitExpr, Sort(sortOrders, global = true, child))
   }
 
   // count
-  private def visitCountOp(child: LogicalPlan): LogicalPlan = {
+  private def buildCountOp(child: LogicalPlan): LogicalPlan = {
     Aggregate(
       Nil,
       Seq(Alias(Count(Seq(Literal(1))).toAggregateExpression(), "Count")()),
@@ -183,16 +185,16 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
   }
 
   // distinct
-  private def visitDistinctOp(child: LogicalPlan): LogicalPlan = {
+  private def buildDistinctOp(child: LogicalPlan): LogicalPlan = {
     Distinct(child)
   }
 
   // join
-  private def visitJoinOp(
+  private def buildJoinOp(
       ctx: KqlBaseParser.JoinOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     val joinType = if (ctx.joinKind() != null) {
-      ctx.joinKind().getText.toLowerCase match {
+      ctx.joinKind().getText.toLowerCase(Locale.ROOT) match {
         case "inner" => Inner
         case "leftouter" => LeftOuter
         case "rightouter" => RightOuter
@@ -205,14 +207,14 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       Inner
     }
 
-    val rightSource = visitJoinSource(ctx.joinSource())
+    val rightSource = buildJoinSource(ctx.joinSource())
 
     // Wrap with SubqueryAlias so $left.col and $right.col resolve
     val leftAliased = SubqueryAlias("$left", child)
     val rightAliased = SubqueryAlias("$right", rightSource)
 
     val conditions = ctx.joinConditionList().joinCondition().asScala.map { jc =>
-      visitExpression(jc.expression())
+      buildExpression(jc.expression())
     }
     val condition = if (conditions.size == 1) {
       Some(conditions.head)
@@ -222,25 +224,25 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     Join(leftAliased, rightAliased, joinType, condition, JoinHint.NONE)
   }
 
-  private def visitJoinSource(ctx: KqlBaseParser.JoinSourceContext): LogicalPlan = {
+  private def buildJoinSource(ctx: KqlBaseParser.JoinSourceContext): LogicalPlan = {
     val tableParts = ctx.tableRef().identifierOrKeyword().asScala.map(_.getText).toSeq
     var plan: LogicalPlan = UnresolvedRelation(tableParts)
     ctx.tabularOperator().asScala.foreach { opCtx =>
-      plan = visitTabularOperator(opCtx, plan)
+      plan = buildTabularOperator(opCtx, plan)
     }
     plan
   }
 
   // union
-  private def visitUnionOp(
+  private def buildUnionOp(
       ctx: KqlBaseParser.UnionOperatorContext,
       child: LogicalPlan): LogicalPlan = {
-    val sources = ctx.joinSource().asScala.map(visitJoinSource).toSeq
+    val sources = ctx.joinSource().asScala.map(buildJoinSource).toSeq
     Union(child +: sources)
   }
 
   // mv-expand: explode the array column, replacing the original with expanded values
-  private def visitMvExpandOp(
+  private def buildMvExpandOp(
       ctx: KqlBaseParser.MvExpandOperatorContext,
       child: LogicalPlan): LogicalPlan = {
     val colName = ctx.identifierOrKeyword().getText
@@ -261,36 +263,36 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       dropped)
   }
 
-  // --- Expression visitors ---
+  // --- Expression builders ---
 
-  def visitExpression(ctx: KqlBaseParser.ExpressionContext): Expression = {
-    visitOrExpression(ctx.orExpression())
+  private def buildExpression(ctx: KqlBaseParser.ExpressionContext): Expression = {
+    buildOrExpression(ctx.orExpression())
   }
 
-  private def visitOrExpression(ctx: KqlBaseParser.OrExpressionContext): Expression = {
-    val exprs = ctx.andExpression().asScala.map(visitAndExpression)
+  private def buildOrExpression(ctx: KqlBaseParser.OrExpressionContext): Expression = {
+    val exprs = ctx.andExpression().asScala.map(buildAndExpression)
     exprs.reduce(Or)
   }
 
-  private def visitAndExpression(ctx: KqlBaseParser.AndExpressionContext): Expression = {
-    val exprs = ctx.notExpression().asScala.map(visitNotExpression)
+  private def buildAndExpression(ctx: KqlBaseParser.AndExpressionContext): Expression = {
+    val exprs = ctx.notExpression().asScala.map(buildNotExpression)
     exprs.reduce(And)
   }
 
-  private def visitNotExpression(ctx: KqlBaseParser.NotExpressionContext): Expression = {
+  private def buildNotExpression(ctx: KqlBaseParser.NotExpressionContext): Expression = {
     if (ctx.KQL_NOT() != null) {
-      Not(visitNotExpression(ctx.notExpression()))
+      Not(buildNotExpression(ctx.notExpression()))
     } else {
-      visitComparisonExpression(ctx.comparisonExpression())
+      buildComparisonExpression(ctx.comparisonExpression())
     }
   }
 
-  private def visitComparisonExpression(
+  private def buildComparisonExpression(
       ctx: KqlBaseParser.ComparisonExpressionContext): Expression = {
     ctx match {
       case c: KqlBaseParser.ComparisonContext =>
-        val left = visitAdditiveExpression(c.additiveExpression(0))
-        val right = visitAdditiveExpression(c.additiveExpression(1))
+        val left = buildAdditiveExpression(c.additiveExpression(0))
+        val right = buildAdditiveExpression(c.additiveExpression(1))
         val op = c.comparisonOp().getText
         op match {
           case "==" => EqualTo(left, right)
@@ -301,17 +303,17 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
           case ">=" => GreaterThanOrEqual(left, right)
         }
       case c: KqlBaseParser.BetweenExprContext =>
-        val expr = visitAdditiveExpression(c.additiveExpression())
-        val lower = visitExpression(c.expression(0))
-        val upper = visitExpression(c.expression(1))
+        val expr = buildAdditiveExpression(c.additiveExpression())
+        val lower = buildExpression(c.expression(0))
+        val upper = buildExpression(c.expression(1))
         And(GreaterThanOrEqual(expr, lower), LessThanOrEqual(expr, upper))
       case c: KqlBaseParser.InExprContext =>
-        val expr = visitAdditiveExpression(c.additiveExpression())
-        val list = c.expressionList().expression().asScala.map(visitExpression).toSeq
+        val expr = buildAdditiveExpression(c.additiveExpression())
+        val list = c.expressionList().expression().asScala.map(buildExpression).toSeq
         In(expr, list)
       case c: KqlBaseParser.NotInExprContext =>
-        val expr = visitAdditiveExpression(c.additiveExpression())
-        val list = c.expressionList().expression().asScala.map(visitExpression).toSeq
+        val expr = buildAdditiveExpression(c.additiveExpression())
+        val list = c.expressionList().expression().asScala.map(buildExpression).toSeq
         Not(In(expr, list))
       case c: KqlBaseParser.ContainsExprContext =>
         buildContains(c.additiveExpression(0), c.additiveExpression(1), caseSensitive = false)
@@ -352,11 +354,11 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       case c: KqlBaseParser.NotHasCsExprContext =>
         Not(buildHas(c.additiveExpression(0), c.additiveExpression(1), caseSensitive = true))
       case c: KqlBaseParser.MatchesRegexExprContext =>
-        val left = visitAdditiveExpression(c.additiveExpression(0))
-        val right = visitAdditiveExpression(c.additiveExpression(1))
+        val left = buildAdditiveExpression(c.additiveExpression(0))
+        val right = buildAdditiveExpression(c.additiveExpression(1))
         RLike(left, right)
       case c: KqlBaseParser.PassThroughContext =>
-        visitAdditiveExpression(c.additiveExpression())
+        buildAdditiveExpression(c.additiveExpression())
     }
   }
 
@@ -364,8 +366,8 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       leftCtx: KqlBaseParser.AdditiveExpressionContext,
       rightCtx: KqlBaseParser.AdditiveExpressionContext,
       caseSensitive: Boolean): Expression = {
-    val left = visitAdditiveExpression(leftCtx)
-    val right = visitAdditiveExpression(rightCtx)
+    val left = buildAdditiveExpression(leftCtx)
+    val right = buildAdditiveExpression(rightCtx)
     if (caseSensitive) {
       Contains(left, right)
     } else {
@@ -377,8 +379,8 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       leftCtx: KqlBaseParser.AdditiveExpressionContext,
       rightCtx: KqlBaseParser.AdditiveExpressionContext,
       caseSensitive: Boolean): Expression = {
-    val left = visitAdditiveExpression(leftCtx)
-    val right = visitAdditiveExpression(rightCtx)
+    val left = buildAdditiveExpression(leftCtx)
+    val right = buildAdditiveExpression(rightCtx)
     if (caseSensitive) {
       StartsWith(left, right)
     } else {
@@ -390,8 +392,8 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
       leftCtx: KqlBaseParser.AdditiveExpressionContext,
       rightCtx: KqlBaseParser.AdditiveExpressionContext,
       caseSensitive: Boolean): Expression = {
-    val left = visitAdditiveExpression(leftCtx)
-    val right = visitAdditiveExpression(rightCtx)
+    val left = buildAdditiveExpression(leftCtx)
+    val right = buildAdditiveExpression(rightCtx)
     if (caseSensitive) {
       EndsWith(left, right)
     } else {
@@ -407,9 +409,9 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     buildContains(leftCtx, rightCtx, caseSensitive)
   }
 
-  private def visitAdditiveExpression(
+  private def buildAdditiveExpression(
       ctx: KqlBaseParser.AdditiveExpressionContext): Expression = {
-    val terms = ctx.multiplicativeExpression().asScala.map(visitMultiplicativeExpression)
+    val terms = ctx.multiplicativeExpression().asScala.map(buildMultiplicativeExpression)
     if (terms.size == 1) return terms.head
 
     val ops = (0 until ctx.getChildCount).flatMap { i =>
@@ -430,9 +432,9 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     result
   }
 
-  private def visitMultiplicativeExpression(
+  private def buildMultiplicativeExpression(
       ctx: KqlBaseParser.MultiplicativeExpressionContext): Expression = {
-    val factors = ctx.unaryExpression().asScala.map(visitUnaryExpression)
+    val factors = ctx.unaryExpression().asScala.map(buildUnaryExpression)
     if (factors.size == 1) return factors.head
 
     val ops = (0 until ctx.getChildCount).flatMap { i =>
@@ -454,41 +456,41 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     result
   }
 
-  private def visitUnaryExpression(ctx: KqlBaseParser.UnaryExpressionContext): Expression = {
+  private def buildUnaryExpression(ctx: KqlBaseParser.UnaryExpressionContext): Expression = {
     if (ctx.MINUS() != null) {
-      UnaryMinus(visitUnaryExpression(ctx.unaryExpression()))
+      UnaryMinus(buildUnaryExpression(ctx.unaryExpression()))
     } else if (ctx.PLUS() != null) {
-      visitUnaryExpression(ctx.unaryExpression())
+      buildUnaryExpression(ctx.unaryExpression())
     } else {
-      visitPrimaryExpression(ctx.primaryExpression())
+      buildPrimaryExpression(ctx.primaryExpression())
     }
   }
 
-  private def visitPrimaryExpression(ctx: KqlBaseParser.PrimaryExpressionContext): Expression = {
+  private def buildPrimaryExpression(ctx: KqlBaseParser.PrimaryExpressionContext): Expression = {
     ctx match {
       case c: KqlBaseParser.LiteralExprContext =>
-        visitLiteral(c.literal())
+        buildLiteral(c.literal())
       case c: KqlBaseParser.FunctionCallExprContext =>
-        visitFunctionCallExpr(c.functionCall())
+        buildFunctionCallExpr(c.functionCall())
       case c: KqlBaseParser.ColumnRefExprContext =>
-        visitColumnRefExpr(c.columnRef())
+        buildColumnRefExpr(c.columnRef())
       case c: KqlBaseParser.ParenExprContext =>
-        visitExpression(c.expression())
+        buildExpression(c.expression())
       case c: KqlBaseParser.ArrayAccessExprContext =>
-        val base = visitPrimaryExpression(c.primaryExpression())
-        val index = visitExpression(c.expression())
+        val base = buildPrimaryExpression(c.primaryExpression())
+        val index = buildExpression(c.expression())
         UnresolvedExtractValue(base, index)
       case c: KqlBaseParser.DotAccessExprContext =>
-        val base = visitPrimaryExpression(c.primaryExpression())
+        val base = buildPrimaryExpression(c.primaryExpression())
         val field = c.identifierOrKeyword().getText
         UnresolvedExtractValue(base, Literal(field))
     }
   }
 
-  private def visitFunctionCallExpr(ctx: KqlBaseParser.FunctionCallContext): Expression = {
-    val funcName = ctx.identifierOrKeyword().getText.toLowerCase
+  private def buildFunctionCallExpr(ctx: KqlBaseParser.FunctionCallContext): Expression = {
+    val funcName = ctx.identifierOrKeyword().getText.toLowerCase(Locale.ROOT)
     val args = if (ctx.expression() != null) {
-      ctx.expression().asScala.map(visitExpression).toSeq
+      ctx.expression().asScala.map(buildExpression).toSeq
     } else {
       Seq.empty
     }
@@ -580,7 +582,7 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     }
   }
 
-  private def visitColumnRefExpr(ctx: KqlBaseParser.ColumnRefContext): Expression = {
+  private def buildColumnRefExpr(ctx: KqlBaseParser.ColumnRefContext): Expression = {
     ctx match {
       case c: KqlBaseParser.LeftColumnRefContext =>
         UnresolvedAttribute(Seq("$left", c.identifierOrKeyword().getText))
@@ -591,7 +593,7 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
     }
   }
 
-  private def visitLiteral(ctx: KqlBaseParser.LiteralContext): Expression = {
+  private def buildLiteral(ctx: KqlBaseParser.LiteralContext): Expression = {
     ctx match {
       case _: KqlBaseParser.IntLiteralContext =>
         val text = ctx.getText
@@ -602,7 +604,7 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
           Literal(value, LongType)
         }
       case _: KqlBaseParser.DecimalLiteralContext =>
-        Literal(BigDecimal(ctx.getText), DecimalType.SYSTEM_DEFAULT)
+        Literal(BigDecimal(ctx.getText))
       case _: KqlBaseParser.RealLiteralContext =>
         Literal(ctx.getText.toDouble, DoubleType)
       case c: KqlBaseParser.StringLiteralContext =>
@@ -615,7 +617,7 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
           .replace("\\n", "\n")
           .replace("\\t", "\t")
           .replace("\\r", "\r")
-        Literal(unquoted, StringType)
+        Literal(UTF8String.fromString(unquoted), StringType)
       case _: KqlBaseParser.TrueLiteralContext =>
         Literal(true, BooleanType)
       case _: KqlBaseParser.FalseLiteralContext =>
@@ -628,32 +630,32 @@ class KqlAstBuilder extends KqlBaseParserBaseVisitor[AnyRef] {
         // Try parsing as ISO datetime
         val ts = Timestamp.valueOf(
           LocalDateTime.parse(dtStr, DateTimeFormatter.ISO_LOCAL_DATE_TIME))
-        Literal(ts, TimestampType)
+        Literal(ts)
       case c: KqlBaseParser.TimespanLiteralContext =>
         val text = c.STRING_LITERAL().getText
         val tsStr = text.substring(1, text.length - 1)
-        val duration = Duration.parse("PT" + tsStr.toUpperCase)
-        Literal(duration.toNanos / 1000, LongType)
+        val duration = Duration.parse("PT" + tsStr.toUpperCase(Locale.ROOT))
+        Literal(duration)
     }
   }
 
-  private def visitNamedExpressionList(
+  private def buildNamedExpressionList(
       ctx: KqlBaseParser.NamedExpressionListContext): Seq[Expression] = {
     ctx.namedExpression().asScala.map { ne =>
       if (ne.identifierOrKeyword() != null && ne.ASSIGN() != null) {
         val name = ne.identifierOrKeyword().getText
-        val expr = visitExpression(ne.expression())
+        val expr = buildExpression(ne.expression())
         Alias(expr, name)()
       } else {
-        visitExpression(ne.expression())
+        buildExpression(ne.expression())
       }
     }.toSeq
   }
 
-  private def visitSortExpressionList(
+  private def buildSortExpressionList(
       ctx: KqlBaseParser.SortExpressionListContext): Seq[SortOrder] = {
     ctx.sortExpression().asScala.map { se =>
-      val expr = visitExpression(se.expression())
+      val expr = buildExpression(se.expression())
       val direction = if (se.sortOrder() != null && se.sortOrder().KQL_DESC() != null) {
         Descending
       } else {
